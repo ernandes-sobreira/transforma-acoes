@@ -5,11 +5,11 @@ O modo local funciona sem conta e guarda registros e documentos no IndexedDB do 
 ## Infraestrutura
 
 1. Selecionar um projeto Supabase dedicado ao Transforma-Ações e confirmar plano/custo antes de criá-lo. Não aplicar o esquema em outro aplicativo.
-2. Executar `schema.sql` por uma migração e revisar os advisors. As tabelas e o bucket são privados por usuário; os originais nunca vão para o GitHub.
+2. Executar `schema.sql` e depois `astra-budget.sql` em migrações e revisar os advisors. As tabelas e o bucket são privados por usuário; os originais nunca vão para o GitHub.
 3. Em Auth, configurar a URL do aplicativo e permitir a URL exata `https://ernandes-sobreira.github.io/transforma-acoes/assistente.html` nos redirecionamentos de confirmação e recuperação de senha. Configurar provedor de e-mail para produção.
 4. Preencher somente URL e chave publicável em `assets/config.mjs`. Não inserir chave da OpenAI, service_role ou outro segredo no frontend.
-5. Publicar a Edge Function `transforma-assistente` com `backend/index.ts` e `assets/finance.mjs`, preservando os caminhos relativos. Manter verificação de JWT ativada e a verificação adicional de usuário no handler.
-6. Configurar no servidor `OPENAI_API_KEY`, `OPENAI_MODEL` (modelo com Responses, saídas estruturadas, imagens e PDFs) e `ALLOWED_ORIGINS`. Credenciais devem entrar pelo mecanismo seguro de segredos do provedor. Não enviar chaves por chat nem adicioná-las ao repositório.
+5. Publicar a Edge Function `transforma-assistente` com `backend/index.ts`, `backend/astra-budget.mjs` e `assets/finance.mjs`, preservando os caminhos relativos. Manter verificação de JWT ativada e a verificação adicional de usuário no handler.
+6. Configurar no servidor `OPENAI_API_KEY` de projeto OpenAI exclusivo deste app, `TA_ASTRA_OWNER_ID` (UUID autenticado do titular), `ALLOWED_ORIGINS` e, após a validação, `TA_ASTRA_ENABLED=true`. O modelo é GPT-6.2 Astra; a função exige a credencial service role disponível exclusivamente no servidor. Credenciais devem entrar pelo mecanismo seguro de segredos do provedor. Não enviar chaves por chat nem adicioná-las ao repositório.
 7. Testar cadastro, confirmação, recuperação, upload, download, chat, extração e isolamento entre duas contas reais de teste antes de liberar a nuvem para usuários.
 
 ## Comportamento financeiro
@@ -27,7 +27,9 @@ O modo local funciona sem conta e guarda registros e documentos no IndexedDB do 
 
 Cada conta possui um espaço independente. PostgreSQL/RLS e Storage permitem várias contas sem replicar o aplicativo. Nesta versão, o histórico da conta é um documento JSON com concorrência otimista, limitado a 10 MiB, e um snapshot de auditoria é preservado a cada atualização. Para equipes trabalhando simultaneamente e históricos grandes, normalizar projetos, lançamentos e mensagens em tabelas e implantar retenção de snapshots antes de ampliar a operação. Compartilhamento de projetos entre contas e permissões de equipe ainda não foram implementados.
 
-As quotas são 10 consultas/minuto e 100/dia por conta; os limites de gastos globais também devem ser configurados no provedor. Não há cobrança implementada no aplicativo. Os custos reais dependem do modelo, arquivos, uso e plano escolhido.
+Para o piloto privado, além das quotas por minuto/dia, a geração exige uma reserva atômica no orçamento compartilhado do app. Aviso a partir de US$ 4; bloqueio operacional a US$ 4,75 por mês UTC para deixar margem no teto de US$ 5. A função faz pré-contagem de entrada, reserva pelo preço sem descontos mais uma margem de tokens e limita a saída total a 3.000 tokens, incluindo raciocínio. Documentos grandes são recusados antes de gerar. Sem ferramentas pagas, sem retentativa automática. Sem uso confirmado, a reserva fica contabilizada; confira a fatura antes de reconciliá-la manualmente.
+
+Antes de habilitar, confirme a tarifa do modelo, o endpoint de contagem e o limite de projeto com bloqueio de US$ 5 no provedor (não apenas alerta). Não habilite recarga automática. Um projeto/chave dedicados ajudam a impedir gasto de outro app fora deste controle. Não use documentos reais até validar o isolamento. O app não libera despesas: a base de normas e os instrumentos específicos do projeto ainda devem ser cadastrados e validados, e nenhuma recomendação substitui essa comprovação.
 
 ## Backup e validação
 
