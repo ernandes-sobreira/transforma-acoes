@@ -1,6 +1,7 @@
 import {Repository,emptyData} from './storage.mjs';
 import {seedProjects} from './seed.mjs';
 import {money,cents,balances,assess,validateEntry,validateData,localIntent,norm,today,validDate} from './finance.mjs';
+import {bimesters, validatePlanItem, planRows, planTotals, planCsv} from './work-plan.mjs';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>crypto.randomUUID(), now=()=>new Date().toISOString();
@@ -9,7 +10,7 @@ const dateLabel=s=>s?new Date(s+'T12:00:00').toLocaleDateString('pt-BR'):'Data n
 const types={income:'Recebimento',expense:'Despesa paga',commitment:'Reserva / a pagar'};
 const repo=new Repository();let data=emptyData(),projectId='',view='chat',busy=false;
 const project=()=>data.projects.find(p=>p.id===projectId);
-let toastTimer;
+let toastTimer, workPlanYear=Number(today().slice(0,4));
 function toast(s){$('#toast').textContent=s;$('#toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,6000);}
 async function commit(change,description){
   const next=structuredClone(data);change(next);next.audit.push({id:uid(),at:now(),description});
@@ -35,7 +36,7 @@ function render(){
   $('#mode').textContent=repo.user?'Nuvem conectada':'Modo local · IA pendente';
   $('#profileButton').textContent=repo.user?repo.user.email.slice(0,2).toUpperCase():'TA';
   if(repo.user)$('#composerNote').textContent='A IA usa os registros da sua conta. Anexos só são enviados para leitura quando você solicita. Confira os dados extraídos antes de salvar.';
-  renderPending();renderMessages();renderBalances();renderDocuments();renderActions();renderProjects();
+  renderPending();renderMessages();renderBalances();renderDocuments();renderActions();renderWorkPlan();renderProjects();
 }
 function renderMessages(){
   const messages=data.messages.filter(m=>m.projectId===projectId).slice(-60);
@@ -66,6 +67,40 @@ function renderDocuments(){
 function renderActions(){
   const rows=data.actions.filter(a=>a.projectId===projectId).sort((a,b)=>b.date.localeCompare(a.date));
   $('#actionContent').innerHTML=`<p class="muted">${rows.length} ação(ões) registrada(s). Planejamento e ações realizadas ficam separados.</p>`+(rows.map(a=>`<article class="list-item"><time>${dateLabel(a.date)}</time><h3>${esc(a.title)}</h3><span class="pill">${esc(a.kind)}</span><p>${esc(a.description)}</p><p class="muted">${esc(a.location||'Local não informado')} · ${a.people==null?'Público não informado':a.people+' participantes'} · ${data.documents.filter(d=>d.actionId===a.id).length} anexo(s)</p><button class="text-button" data-edit-action="${esc(a.id)}">Editar ação</button> <button class="text-button" data-action-doc="${esc(a.id)}">Anexar documento ou foto</button></article>`).join('')||'<div class="empty">Ainda não há ações registradas.<br>Conte sobre uma reunião, oficina, visita ou outra atividade.</div>')+`<details><summary>Consultar planejamento importado</summary><p class="pre">${esc(planText(project()?.plan))}</p></details>`;
+}
+function renderWorkPlan(){
+  const p=project(), el=$('#workPlanContent');
+  if(!p){el.innerHTML='<div class="empty">Selecione ou crie um projeto para planejar.</div>';return;}
+  const rows=planRows(data.workPlan,p.id,workPlanYear), totals=planTotals(rows);
+  el.innerHTML=`<section class="work-plan" aria-labelledby="workPlanHeading">
+    <div class="section-heading"><div><h2 id="workPlanHeading">Plano de trabalho anual</h2><p class="muted">Estimativas e cronograma. Não altera o saldo nem registra despesas.</p></div><button class="primary" id="newPlanItem">＋ Ação prevista</button></div>
+    <div class="filter-row"><label for="workPlanYear">Ano</label><input id="workPlanYear" type="number" min="2000" max="2100" value="${workPlanYear}" required><button class="secondary" id="exportPlan" ${rows.length?'':'disabled'}>Exportar CSV</button></div>
+    ${rows.length?`<div class="table-wrap"><table class="work-plan-table"><caption class="muted">Ações previstas de ${workPlanYear} · ${esc(p.source||p.name)}</caption><thead><tr><th scope="col">ID</th><th scope="col">Ação proposta</th><th scope="col" class="num">Estimativa (R$)</th><th scope="col">Rubrica / despesa</th><th scope="col">Meta / componente</th>${bimesters.map(b=>`<th scope="col" class="plan-period">${b}</th>`).join('')}<th scope="col">Editar</th></tr></thead><tbody>${rows.map((a,i)=>`<tr><td>${i+1}</td><th scope="row">${esc(a.title)}</th><td class="num">${a.estimate==null?'—':money(a.estimate)}</td><td>${esc(p.rubrics.find(r=>r.id===a.rubricId)?.name||'—')}</td><td>${esc(a.component||'—')}</td>${bimesters.map((b,j)=>`<td class="plan-period">${a.periods.includes(j)?`<span class="plan-mark" aria-label="${b}: previsto">X</span>`:'<span aria-label="Não previsto">·</span>'}</td>`).join('')}<td><button class="text-button" data-edit-plan="${esc(a.id)}" aria-label="Editar: ${esc(a.title)}">Editar</button></td></tr>`).join('')}</tbody></table></div><p class="muted"><strong>Total informado: ${money(totals.estimated)}</strong>${totals.withoutEstimate?' · Sem estimativa: '+totals.withoutEstimate:''}</p>`:'<div class="empty">Nenhuma ação no plano deste ano. Use ＋ Ação prevista para começar.</div>'}
+    </section>`;
+  $('#workPlanYear').onchange=e=>{if(e.target.reportValidity()){workPlanYear=Number(e.target.value);renderWorkPlan();}};
+}
+function workPlanModal(existing=null){
+  if(!needProject())return;
+  const p=project(), a=existing||{id:uid(),projectId:p.id,year:workPlanYear,title:'',rubricId:null,component:'',estimate:null,periods:[]};
+  modal(existing?'Editar ação prevista':'Nova ação prevista',`<form id="modalForm"><p class="muted">${esc(p.name)}. Esta ação não gera lançamento financeiro.</p>
+  ${field('plan-title','Ação proposta',a.title,'text','required maxlength="500"')}
+  <div class="form-grid">${field('plan-year','Ano',a.year,'number','required min="2000" max="2100"')}${field('plan-estimate','Estimativa (R$)',numberInput(a.estimate),'text','inputmode="decimal"')}</div>
+  <div class="field"><label for="f-plan-rubric">Rubrica / elemento de despesa</label><select id="f-plan-rubric" name="plan-rubric">${rubricOptions(p,a.rubricId,'A definir / sem despesa')}</select></div>
+  ${field('plan-component','Meta / componente do projeto',a.component,'text','maxlength="240"')}
+  <fieldset class="plan-bimesters"><legend>Cronograma por bimestre</legend>${bimesters.map((b,i)=>`<label><input name="plan-period" value="${i}" type="checkbox" ${a.periods.includes(i)?'checked':''}> ${b}</label>`).join('')}</fieldset>
+   ${formEnd('Salvar no plano')}`);
+  bindForm(async f=>{
+    const estimate=f.get('plan-estimate').trim();
+    const entry={...a,title:f.get('plan-title').trim(),year:Number(f.get('plan-year')),estimate:estimate?cents(estimate):null,rubricId:f.get('plan-rubric')||null,component:f.get('plan-component').trim(),periods:f.getAll('plan-period').map(Number),updatedAt:now()};
+    validatePlanItem(entry,p);
+    await commit(d=>{const list=d.workPlan??=[];const i=list.findIndex(x=>x.id===a.id);if(i<0)list.push(entry);else list[i]=entry;},'Plano de trabalho atualizado: '+entry.title);
+    workPlanYear=entry.year;renderWorkPlan();close();toast('Ação prevista salva.');
+  });
+}
+function exportWorkPlan(){
+  const p=project();if(!p)return;
+  const rows=planRows(data.workPlan,p.id,workPlanYear);if(!rows.length)return;
+  download(new Blob([planCsv(p,workPlanYear,rows,numberInput)],{type:'text/csv;charset=utf-8'}),`plano-de-trabalho-${p.id}-${workPlanYear}.csv`);
 }
 function planText(plan){if(!plan)return 'Nenhum planejamento importado.';if(Array.isArray(plan))return plan.map(x=>(x.done?'✓ Concluído · ':'')+(x.titulo||x.texto)).join('\n');return Object.entries(plan).map(([k,v])=>k+'\n'+v.join('\n')).join('\n\n');}
 function renderProjects(){
@@ -119,6 +154,7 @@ function projectModal(existing=null){
     p.name=f.get('name').trim();p.source=f.get('source').trim();p.startsOn=f.get('startsOn');p.endsOn=f.get('endsOn');p.reportDue=f.get('reportDue')||'';p.reportSubmitted=f.has('reportSubmitted');p.rules=f.get('rules');
     if(p.startsOn&&p.endsOn&&p.startsOn>p.endsOn)throw Error('O fim da vigência deve ser posterior ao início.');
     p.rubrics=$$('#rubricRows .rubric-row').map(r=>({...(p.rubrics.find(x=>x.id===r.dataset.id)||{}),id:r.dataset.id,name:r.querySelector('.rubric-name').value.trim(),budget:r.querySelector('.rubric-budget').value.trim()===''?null:cents(r.querySelector('.rubric-budget').value)}));
+    if(data.workPlan?.some(a=>a.projectId===p.id && a.rubricId && !p.rubrics.some(r=>r.id===a.rubricId)))throw Error('Mude a rubrica das ações previstas que usam esta rubrica antes de removê-la.');
     if(new Set(p.rubrics.map(r=>norm(r.name))).size!==p.rubrics.length)throw Error('Use nomes diferentes para cada rubrica.');
     p.reconciledAt=f.has('reconciled')?p.reconciledAt||now():null;
     await commit(d=>{const i=d.projects.findIndex(x=>x.id===p.id);if(i>=0)d.projects[i]=p;else d.projects.push(p);},'Projeto e rubricas atualizados: '+p.name);projectId=p.id;render();close();toast('Projeto salvo.');
@@ -206,6 +242,9 @@ document.addEventListener('click',async e=>{
     if(b.dataset.editDoc)documentModal(data.documents.find(x=>x.id===b.dataset.editDoc));
     if(b.dataset.editAction)actionModal({},data.actions.find(x=>x.id===b.dataset.editAction));
     if(b.dataset.actionDoc)documentModal(null,b.dataset.actionDoc);
+    if(b.id==='newPlanItem')workPlanModal();
+    if(b.dataset.editPlan){const a=data.workPlan?.find(x=>x.id===b.dataset.editPlan&&x.projectId===projectId);if(a)workPlanModal(a);}
+    if(b.id==='exportPlan')exportWorkPlan();
     if(b.dataset.draft){const m=data.messages.find(m=>m.id===b.dataset.draft),d={...m.draft,sourceMessageId:m.id};if(d.kind==='simulate')simulateModal(d);else if(d.kind==='action')actionModal(d);else if(d.kind==='documents')documentModal();else entryModal(d);}
     if(b.id==='simulateBalance')simulateModal();if(b.id==='exportCsv')exportCsv();
   }catch(err){toast(err.message);}
@@ -219,7 +258,7 @@ $('#documentSearch').oninput=renderDocuments;$('#documentRubric').onchange=rende
 $('#accountButton').onclick=accountModal;$('#profileButton').onclick=accountModal;$('#micButton').onclick=dictate;
 $('#exportButton').onclick=()=>backup().catch(e=>toast(e.message));$('#importButton').onclick=()=>$('#backupFile').click();$('#backupFile').onchange=e=>{importBackup(e.target.files[0]).catch(e=>toast(e.message));e.target.value='';};
 addEventListener('password-recovery',()=>{modal('Escolha sua nova senha',`<form id="modalForm">${field('password','Nova senha','','password','required minlength="10" autocomplete="new-password"')}${formEnd('Salvar nova senha')}`);bindForm(async f=>{const {error}=await repo.client.auth.updateUser({password:f.get('password')});if(error)throw error;location.reload();});});
-try{await repo.init();data=await repo.load();render();if(!data.projects.length&&!repo.user){await commit(d=>d.projects.push(...structuredClone(seedProjects)),'Projetos existentes importados do painel');render();}}catch(e){$('#mode').textContent='Falha ao carregar';$('#messages').textContent='Não foi possível abrir os registros: '+e.message+'. Nenhum dado foi substituído. Recarregue para tentar novamente.';$$('button,select,textarea').forEach(x=>x.disabled=true);}
+try{await repo.init();data=await repo.load();if(location.hash==='#plano-trabalho')showView('actions');else render();if(!data.projects.length&&!repo.user){await commit(d=>d.projects.push(...structuredClone(seedProjects)),'Projetos existentes importados do painel');render();}}catch(e){$('#mode').textContent='Falha ao carregar';$('#messages').textContent='Não foi possível abrir os registros: '+e.message+'. Nenhum dado foi substituído. Recarregue para tentar novamente.';$$('button,select,textarea').forEach(x=>x.disabled=true);}
 
 function pendingRows(){const rows=[];for(const p of data.projects){if(!p.reconciledAt)rows.push({project:p,title:'Conferir histórico financeiro',detail:'Confirmar recebimentos, pagamentos e compromissos com os extratos.'});if(p.reportDue&&!p.reportSubmitted)rows.push({project:p,title:p.reportDue<today()?'Prestação de contas atrasada':'Prestação de contas pendente',detail:'Prazo informado: '+dateLabel(p.reportDue)});for(const e of data.entries.filter(e=>e.projectId===p.id&&!e.cancelledAt&&e.type==='expense'))if(!e.documentId||!data.documents.some(d=>d.id===e.documentId))rows.push({project:p,title:'Pagamento sem documento vinculado',detail:e.title+' · '+money(e.amount)});for(const d of data.documents.filter(d=>d.projectId===p.id&&['Nota fiscal','Comprovante'].includes(d.kind)))if(!data.entries.some(e=>e.documentId===d.id&&!e.cancelledAt))rows.push({project:p,title:'Documento financeiro a conferir',detail:(d.title||d.name)+' — confirmar se houve pagamento, recebimento ou compromisso.'});}return rows;}
 function pendingText(){const rows=pendingRows();return rows.length?'Pendências dos seus projetos:\n\n'+rows.map(r=>r.project.name+': '+r.title+'\n'+r.detail).join('\n\n'):'Nenhuma pendência identificada nos registros. Prazos não cadastrados não podem ser verificados.';}

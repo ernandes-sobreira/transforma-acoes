@@ -8,7 +8,7 @@ O modo local funciona sem conta e guarda registros e documentos no IndexedDB do 
 2. Executar `schema.sql` por uma migração e revisar os advisors. As tabelas e o bucket são privados por usuário; os originais nunca vão para o GitHub.
 3. Em Auth, configurar a URL do aplicativo e permitir a URL exata `https://ernandes-sobreira.github.io/transforma-acoes/assistente.html` nos redirecionamentos de confirmação e recuperação de senha. Configurar provedor de e-mail para produção.
 4. Preencher somente URL e chave publicável em `assets/config.mjs`. Não inserir chave da OpenAI, service_role ou outro segredo no frontend.
-5. Publicar a Edge Function `transforma-assistente` com `backend/index.ts` e `assets/finance.mjs`, preservando os caminhos relativos. Manter verificação de JWT ativada e a verificação adicional de usuário no handler.
+5. Publicar a Edge Function `transforma-assistente` com `backend/index.ts`, `assets/finance.mjs` e `assets/work-plan.mjs`, preservando os caminhos relativos. Manter verificação de JWT ativada e a verificação adicional de usuário no handler.
 6. Configurar no servidor `OPENAI_API_KEY`, `OPENAI_MODEL` (modelo com Responses, saídas estruturadas, imagens e PDFs) e `ALLOWED_ORIGINS`. Credenciais devem entrar pelo mecanismo seguro de segredos do provedor. Não enviar chaves por chat nem adicioná-las ao repositório.
 7. Testar cadastro, confirmação, recuperação, upload, download, chat, extração e isolamento entre duas contas reais de teste antes de liberar a nuvem para usuários.
 

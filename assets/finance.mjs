@@ -1,4 +1,5 @@
 // This exact module runs in the browser and in the authenticated AI backend.
+import {validatePlanItem} from './work-plan.mjs';
 export const money = cents => cents == null ? 'Não informado' : (cents / 100).toLocaleString('pt-BR', {style:'currency',currency:'BRL'});
 export const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 export const today = () => new Date().toLocaleDateString('en-CA', {timeZone:'America/Campo_Grande'});
@@ -80,6 +81,11 @@ export function validateData(d) {
   for (const e of [...d.actions,...d.documents]) {
     const p=d.projects.find(p=>p.id===e.projectId);
     if (!p || (e.rubricId && !p.rubrics.some(r=>r.id===e.rubricId))) throw Error('Vínculo de projeto/rubrica inválido.');
+  }
+
+  if (d.workPlan !== undefined) {
+    if (!Array.isArray(d.workPlan) || !d.workPlan.every(r=>r && typeof r.id==='string' && r.id) || !unique(d.workPlan)) throw Error('Plano de trabalho inválido no backup.');
+    for (const r of d.workPlan) validatePlanItem(r,d.projects.find(p=>p.id===r.projectId));
   }
   return d;
 }
